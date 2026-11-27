@@ -321,6 +321,7 @@ class LanguageGenerator(object):
     def generate_header(self, database, args):
         self._boilerplate([
             "This file is auto-generated from keymaps.csv",
+            "Using a qemu keymap-gen script modified by Ziemas (github.com/ziemas/keycodemapdb)",
             "Database checksum sha256(%s)" % database.mapchecksum,
             "To re-generate, run:",
             "  %s" % args,
@@ -693,13 +694,18 @@ class GLib2HeaderLanguageGenerator(CHeaderLanguageGenerator):
 class CppLanguageGenerator(CLanguageGenerator):
 
     def _array_start(self, varname, length, defvalue, fromtype, totype):
-        if fromtype == self.TYPE_ENUM:
-            raise NotImplementedError("Enums not supported as source in C++ generator")
         totypename = "const " + self.strtypename if totype == self.TYPE_STRING else self.inttypename
-        if fromtype == self.TYPE_INT:
-            print("#include <vector>")
-            print("extern const std::vector<%s> %s;" % (totypename, varname));
-            print("const std::vector<%s> %s = {" % (totypename, varname))
+        if fromtype in (self.TYPE_INT, self.TYPE_ENUM):
+            print("#include <array>")
+
+            if type(length) == str:
+                arraytype = "std::array<%s, %s>" % (totypename, length)
+            else:
+                arraytype = "std::array<%s, %d>" % (totypename, length)
+
+            print("constexpr %s %s = []{" % (arraytype, varname))
+            print("  %s r{};" % (arraytype))
+
         else:
             print("#include <map>")
             print("#include <string>")
@@ -707,7 +713,11 @@ class CppLanguageGenerator(CLanguageGenerator):
             print("const std::map<const std::string, %s> %s = {" % (totypename, varname))
 
     def _array_end(self, fromtype, totype):
-        print("};")
+        if fromtype in (self.TYPE_INT, self.TYPE_ENUM):
+            print("  return r;")
+            print("}();")
+        else:
+            print("};")
 
     # designated initializers not available in C++
     def _array_entry(self, index, value, comment, fromtype, totype):
@@ -715,13 +725,23 @@ class CppLanguageGenerator(CLanguageGenerator):
             return super(CppLanguageGenerator, self)._array_entry(index, value, comment, fromtype, totype)
 
         if value is None:
-            print("  0, /* %s */" % comment)
-        elif totype == self.TYPE_INT:
-            print("  0x%x, /* %s */" % (value, comment))
-        elif totype == self.TYPE_ENUM:
-            print("  %s, /* %s */" % (value, comment))
+            return
+
+        if fromtype == self.TYPE_INT:
+            indexfmt = "0x%x"
+        elif fromtype == self.TYPE_ENUM:
+            indexfmt = "%s"
         else:
-            print("  \"%s\", /* %s */" % (value, comment))
+            indexfmt = "\"%s\""
+
+        if totype == self.TYPE_INT:
+            valuefmt = "0x%x"
+        elif totype == self.TYPE_ENUM:
+            valuefmt = "%s"
+        else:
+            valuefmt = "\"%s\""
+
+        print(("  r[" + indexfmt + "] = " + valuefmt + "; /* %s */") % (index, value, comment))
 
 class StdCppLanguageGenerator(CppLanguageGenerator):
 
